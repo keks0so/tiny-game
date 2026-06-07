@@ -21,8 +21,16 @@ func _ready() -> void:
 		_label(vb, "XP gained: %d   (total level %d)" % [r.get("xp_gain", 0), r.get("level", 1)], 18)
 		if int(r.get("level_ups", 0)) > 0:
 			_label(vb, "Level up! +%d  (modifier choice TODO)" % r.get("level_ups", 0), 18)
-		var next := _button(vb, "Next Round")
-		next.pressed.connect(_on_next)
+		_label(vb, "Choose a weapon", 22)
+		var offers: Array = RunManager.weapon_offers(3)
+		if offers.is_empty():
+			var next := _button(vb, "Next Round")
+			next.pressed.connect(_on_next)
+		else:
+			for weapon in offers:
+				var b := _button(vb, weapon.display_name)
+				b.tooltip_text = "%s (%s)" % [weapon.effect_kind, _slot_name(weapon.slot)]
+				b.pressed.connect(_choose_weapon.bind(weapon))
 	else:
 		_label(vb, "Reached round %d" % r.get("round", 0), 18)
 
@@ -50,3 +58,19 @@ func _button(parent: Node, text: String) -> Button:
 func _on_next() -> void:
 	RunManager.advance_round()
 	GameManager.goto_draft()
+
+
+func _choose_weapon(weapon) -> void:
+	RunManager.assign_weapon(weapon)
+	_on_next()
+
+
+func _slot_name(slot: int) -> String:
+	match slot:
+		Enums.WeaponSlot.SHIELD:
+			return "shield"
+		Enums.WeaponSlot.DAGGER:
+			return "dagger"
+		Enums.WeaponSlot.STAFF:
+			return "staff"
+	return "amulet"

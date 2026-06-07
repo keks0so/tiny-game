@@ -6,6 +6,10 @@ extends RefCounted
 var round_index: int = 0
 var player_inventory: Array = []   ## Array[Card] — the carried/accumulated build
 var enemy_inventory: Array = []    ## Array[Card] — this round's enemy
+var player_hand: Array = []        ## Array[Card] — visible auto-battle hand + carryover
+var enemy_hand: Array = []         ## Array[Card] — visible enemy hand, discarded after battle
+var player_squad: Array = []       ## Array[UnitDef]
+var equipped_weapons: Dictionary = {} ## unit index -> WeaponDef
 var skipped_cards: Array = []      ## Array[Card] — feeds the boss later
 var persistent_player_hp: int = -1 ## -1 = not yet initialised (set on first combat)
 var xp: int = 0
@@ -27,3 +31,11 @@ func player_total_weight() -> int:
 
 func enemy_total_weight() -> int:
 	return _inventory_weight(enemy_inventory)
+
+
+func player_hand_weight() -> int:
+	return _inventory_weight(player_hand)
+
+
+func enemy_hand_weight() -> int:
+	return _inventory_weight(enemy_hand)

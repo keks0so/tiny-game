@@ -176,7 +176,7 @@ func _show_reject(reason: String) -> void:
 
 
 func _on_fight() -> void:
-	RunManager.commit_draft(_player_taken, _enemy_given, _skipped)
+	RunManager.commit_auto_draft(_player_taken, _enemy_given, _skipped)
 	EventBus.draft_completed.emit()
 	GameManager.goto_combat()
 
@@ -197,6 +197,18 @@ func _on_card_input(event: InputEvent) -> void:
 		elif _swiping:
 			_swiping = false
 			_resolve_swipe(event.position - _swipe_start)
+	elif event is InputEventScreenTouch:
+		if event.pressed:
+			_swipe_start = event.position
+			_swiping = true
+		elif _swiping:
+			_swiping = false
+			_resolve_swipe(event.position - _swipe_start)
+	elif event is InputEventScreenDrag and _swiping:
+		var delta: Vector2 = event.position - _swipe_start
+		if delta.length() >= SWIPE_THRESHOLD:
+			_swiping = false
+			_resolve_swipe(delta)
 
 
 func _resolve_swipe(delta: Vector2) -> void:

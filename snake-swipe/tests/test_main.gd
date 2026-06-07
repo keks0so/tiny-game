@@ -8,6 +8,11 @@ var _pass: int = 0
 var _fail: int = 0
 var _fails: Array = []
 
+const UnitDefScript = preload("res://data/unit_def.gd")
+const AutoBattleUnitScript = preload("res://data/auto_battle_unit.gd")
+const AutoBattleStateScript = preload("res://data/auto_battle_state.gd")
+const WeaponDefScript = preload("res://data/weapon_def.gd")
+
 
 func _ready() -> void:
 	_run_unit_tests()
@@ -60,6 +65,13 @@ func _run_unit_tests() -> void:
 	_test_miss()
 	_test_tasty_spring()
 	_test_blood_spit()
+	_test_auto_battle_state_basics()
+	_test_auto_battle_movement_and_attacks()
+	_test_auto_battle_priest_behavior()
+	_test_auto_weight_cap_curve()
+	_test_auto_hand_carryover_and_discard()
+	_test_auto_synergies()
+	_test_auto_weapon_rewards()
 
 
 func _test_balance() -> void:
@@ -444,6 +456,165 @@ func _test_blood_spit() -> void:
 	eq(e2.health, 10, "Blood Spit misses enemy outside radius")
 
 
+func _test_auto_battle_state_basics() -> void:
+	var warrior = UnitDefScript.new()
+	warrior.id = &"snake_warrior"
+	warrior.race = Enums.Race.SNAKE
+	warrior.unit_class = Enums.UnitClass.WARRIOR
+	warrior.max_health = 12
+	warrior.attack = 3
+
+	var mage = UnitDefScript.new()
+	mage.id = &"frog_mage"
+	mage.race = Enums.Race.FROG
+	mage.unit_class = Enums.UnitClass.MAGE
+	mage.max_health = 8
+	mage.attack = 2
+
+	var state = AutoBattleStateScript.new()
+	eq(state.grid_size, Vector2i(5, 6), "auto board defaults to 5x6")
+	ok(state.in_bounds(Vector2i(0, 0)), "auto board origin in bounds")
+	ok(not state.in_bounds(Vector2i(5, 0)), "auto board right edge out of bounds")
+	ok(not state.in_bounds(Vector2i(0, 6)), "auto board bottom edge out of bounds")
+
+	var player = AutoBattleUnitScript.from_def(warrior, Enums.Team.PLAYER, Vector2i(2, 5))
+	var enemy = AutoBattleUnitScript.from_def(mage, Enums.Team.ENEMY, Vector2i(2, 0))
+	state.units = [player, enemy]
+
+	eq(state.unit_at(Vector2i(2, 5)), player, "auto unit_at finds player")
+	eq(state.living_units_for_team(Enums.Team.PLAYER).size(), 1, "auto living player count")
+	eq(state.living_units_for_team(Enums.Team.ENEMY).size(), 1, "auto living enemy count")
+
+	var cloned = state.clone()
+	cloned.unit_at(Vector2i(2, 5)).health = 1
+	eq(player.health, 12, "auto state clone does not mutate source")
+
+
+func _test_auto_battle_movement_and_attacks() -> void:
+	var state = AutoBattleStateScript.new()
+	var warrior = _auto_unit_def(&"warrior", Enums.Race.HEDGEHOG, Enums.UnitClass.WARRIOR, 12, 3, 1)
+	var mage = _auto_unit_def(&"mage", Enums.Race.FROG, Enums.UnitClass.MAGE, 8, 2, 3)
+	var player = AutoBattleUnitScript.from_def(warrior, Enums.Team.PLAYER, Vector2i(2, 5))
+	var enemy = AutoBattleUnitScript.from_def(mage, Enums.Team.ENEMY, Vector2i(2, 3))
+	state.units = [player, enemy]
+
+	var events: Array = _auto_step(state)
+	eq(player.cell, Vector2i(2, 4), "auto melee moves one step toward nearest enemy")
+	ok(_has_event(events, "auto_move"), "auto move event emitted")
+
+	events = _auto_step(state)
+	eq(enemy.health, 5, "auto melee attacks adjacent enemy")
+	ok(_has_event(events, "auto_attack"), "auto attack event emitted")
+
+	var ranged_state = AutoBattleStateScript.new()
+	var ranged = AutoBattleUnitScript.from_def(mage, Enums.Team.PLAYER, Vector2i(0, 5))
+	var target = AutoBattleUnitScript.from_def(warrior, Enums.Team.ENEMY, Vector2i(0, 2))
+	ranged_state.units = [ranged, target]
+	_auto_step(ranged_state)
+	eq(target.health, 10, "range 3 attacks target without line of sight")
+
+
+func _test_auto_battle_priest_behavior() -> void:
+	var state = AutoBattleStateScript.new()
+	var priest_def = _auto_unit_def(&"priest", Enums.Race.MOUSE, Enums.UnitClass.PRIEST, 9, 1, 3)
+	var warrior_def = _auto_unit_def(&"ally", Enums.Race.HEDGEHOG, Enums.UnitClass.WARRIOR, 12, 3, 1)
+	var enemy_def = _auto_unit_def(&"enemy", Enums.Race.SNAKE, Enums.UnitClass.ROGUE, 8, 2, 1)
+	var priest = AutoBattleUnitScript.from_def(priest_def, Enums.Team.PLAYER, Vector2i(2, 5))
+	var ally = AutoBattleUnitScript.from_def(warrior_def, Enums.Team.PLAYER, Vector2i(2, 4))
+	var enemy = AutoBattleUnitScript.from_def(enemy_def, Enums.Team.ENEMY, Vector2i(4, 0))
+	ally.health = 6
+	state.units = [priest, ally, enemy]
+
+	var events: Array = _auto_step(state)
+	eq(ally.health, 8, "priest heals damaged ally first")
+	ok(_has_event(events, "auto_heal"), "auto heal event emitted")
+
+	var attack_state = AutoBattleStateScript.new()
+	var solo_priest = AutoBattleUnitScript.from_def(priest_def, Enums.Team.PLAYER, Vector2i(2, 5))
+	var close_enemy = AutoBattleUnitScript.from_def(enemy_def, Enums.Team.ENEMY, Vector2i(2, 2))
+	attack_state.units = [solo_priest, close_enemy]
+	_auto_step(attack_state)
+	eq(close_enemy.health, 7, "priest weak-attacks enemy when no ally is damaged")
+
+
+func _test_auto_weight_cap_curve() -> void:
+	eq(Balance.auto_weight_cap_for_round(0), 10, "auto cap fight 1")
+	eq(Balance.auto_weight_cap_for_round(1), 12, "auto cap fight 2")
+	eq(Balance.auto_weight_cap_for_round(2), 14, "auto cap fight 3")
+	eq(Balance.auto_weight_cap_for_round(3), 16, "auto cap fight 4+")
+	eq(Balance.auto_weight_cap_for_round(9), 16, "auto cap stays at 16 after fight 4")
+
+
+func _test_auto_hand_carryover_and_discard() -> void:
+	RunManager.begin_run(100)
+	var old_cards: Array = [
+		_weighted_card(&"old_1", 1), _weighted_card(&"old_2", 1),
+		_weighted_card(&"old_3", 1),
+	]
+	RunManager.run.player_hand = old_cards.duplicate()
+	var new_cards: Array = [
+		_weighted_card(&"new_1", 1), _weighted_card(&"new_2", 1),
+		_weighted_card(&"new_3", 1),
+	]
+	var enemy_cards: Array = [_weighted_card(&"enemy_1", 1), _weighted_card(&"enemy_2", 1)]
+	var skipped: Array = [_weighted_card(&"skip_1", 1)]
+
+	RunManager.commit_auto_draft(new_cards, enemy_cards, skipped)
+	eq(RunManager.run.player_hand.size(), 5, "auto player hand capped at 5")
+	eq(RunManager.run.player_hand[0].id, &"old_2", "new cards replace oldest carried card")
+	eq(RunManager.run.player_hand[4].id, &"new_3", "newest card kept at end")
+	eq(RunManager.run.enemy_hand.size(), 2, "auto enemy hand set from draft")
+	eq(RunManager.run.skipped_cards.size(), 0, "auto skipped cards disappear")
+
+	RunManager.finish_auto_battle([&"new_2", &"new_3"], [&"enemy_1"])
+	eq(RunManager.run.player_hand.size(), 3, "played player cards removed, unplayed carry")
+	eq(RunManager.run.player_hand[0].id, &"old_2", "old unplayed carried")
+	eq(RunManager.run.enemy_hand.size(), 0, "enemy unplayed cards disappear")
+
+
+func _test_auto_synergies() -> void:
+	var state = AutoBattleStateScript.new()
+	var snake_rogue = _auto_unit_def(&"snake_rogue", Enums.Race.SNAKE, Enums.UnitClass.ROGUE, 8, 2, 1)
+	var snake_mage = _auto_unit_def(&"snake_mage", Enums.Race.SNAKE, Enums.UnitClass.MAGE, 8, 2, 3)
+	var warrior_a = _auto_unit_def(&"warrior_a", Enums.Race.HEDGEHOG, Enums.UnitClass.WARRIOR, 12, 3, 1)
+	var warrior_b = _auto_unit_def(&"warrior_b", Enums.Race.FROG, Enums.UnitClass.WARRIOR, 12, 3, 1)
+	var enemy = _auto_unit_def(&"enemy", Enums.Race.MOUSE, Enums.UnitClass.ROGUE, 8, 2, 1)
+	state.units = [
+		AutoBattleUnitScript.from_def(snake_rogue, Enums.Team.PLAYER, Vector2i(0, 5)),
+		AutoBattleUnitScript.from_def(snake_mage, Enums.Team.PLAYER, Vector2i(1, 5)),
+		AutoBattleUnitScript.from_def(warrior_a, Enums.Team.ENEMY, Vector2i(0, 0)),
+		AutoBattleUnitScript.from_def(warrior_b, Enums.Team.ENEMY, Vector2i(1, 0)),
+		AutoBattleUnitScript.from_def(enemy, Enums.Team.ENEMY, Vector2i(2, 0)),
+	]
+	var sim = load("res://core/auto_battle_sim.gd")
+	eq(sim.poison_duration_for_team(state, Enums.Team.PLAYER, 3), 4, "two snakes extend poison duration")
+	sim.apply_start_synergies(state)
+	eq(state.living_units_for_team(Enums.Team.ENEMY)[0].shield, 1, "two warriors start with shield")
+	eq(state.living_units_for_team(Enums.Team.ENEMY)[1].shield, 1, "all warriors get start shield")
+
+
+func _test_auto_weapon_rewards() -> void:
+	RunManager.begin_run(7)
+	var warrior_a = _auto_unit_def(&"warrior_a", Enums.Race.HEDGEHOG, Enums.UnitClass.WARRIOR, 12, 3, 1)
+	var warrior_b = _auto_unit_def(&"warrior_b", Enums.Race.SNAKE, Enums.UnitClass.WARRIOR, 12, 3, 1)
+	var mage = _auto_unit_def(&"mage", Enums.Race.FROG, Enums.UnitClass.MAGE, 8, 2, 3)
+	RunManager.run.player_squad = [warrior_a, warrior_b, mage]
+	var offers: Array = RunManager.weapon_offers(3)
+	eq(offers.size(), 3, "weapon offers can return 3 usable weapons")
+	for weapon in offers:
+		ok(weapon.slot == Enums.WeaponSlot.SHIELD or weapon.slot == Enums.WeaponSlot.STAFF, "weapon offer filtered to squad classes")
+
+	var shield_one = _weapon(&"shield_one", Enums.WeaponSlot.SHIELD)
+	var shield_two = _weapon(&"shield_two", Enums.WeaponSlot.SHIELD)
+	var shield_three = _weapon(&"shield_three", Enums.WeaponSlot.SHIELD)
+	eq(RunManager.assign_weapon(shield_one), 0, "first warrior shield fills first empty slot")
+	eq(RunManager.assign_weapon(shield_two), 1, "second warrior shield fills second empty slot")
+	var replaced_index: int = RunManager.assign_weapon(shield_three)
+	ok(replaced_index == 0 or replaced_index == 1, "full matching slots replace one warrior slot")
+	eq(RunManager.run.equipped_weapons.size(), 2, "replacement keeps only one weapon per matching unit")
+	eq(RunManager.run.equipped_weapons[replaced_index].id, &"shield_three", "new weapon replaces old weapon")
+
+
 func _first_strike_attacker(state: CombatState) -> int:
 	for t in 200:
 		for u in state.turn_order():
@@ -495,3 +666,41 @@ func _has_event(events: Array, type: String) -> bool:
 		if e.get("type", "") == type:
 			return true
 	return false
+
+
+func _auto_unit_def(id: StringName, race: int, unit_class: int, hp: int, attack: int, range: int):
+	var def = UnitDefScript.new()
+	def.id = id
+	def.display_name = String(id)
+	def.race = race
+	def.unit_class = unit_class
+	def.max_health = hp
+	def.attack = attack
+	def.range = range
+	def.move_cooldown = 1
+	def.attack_cooldown = 1
+	return def
+
+
+func _auto_step(state) -> Array:
+	var sim = load("res://core/auto_battle_sim.gd")
+	ok(sim != null, "auto battle sim script loads")
+	if sim == null:
+		return []
+	return sim.step(state)
+
+
+func _weighted_card(id: StringName, weight: int) -> Card:
+	var card := Card.new()
+	card.id = id
+	card.display_name = String(id)
+	card.weight = weight
+	return card
+
+
+func _weapon(id: StringName, slot: int):
+	var weapon = WeaponDefScript.new()
+	weapon.id = id
+	weapon.display_name = String(id)
+	weapon.slot = slot
+	return weapon

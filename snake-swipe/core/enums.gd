@@ -8,6 +8,10 @@ enum Facing { NORTH, EAST, SOUTH, WEST }
 enum Team { PLAYER, ENEMY }
 enum CellShape { SQUARE, HEX, DIAMOND }
 enum MovementStyle { NORMAL, ZIGZAG }   ## Mecha-Paws = ZIGZAG
+enum Race { SNAKE, HEDGEHOG, FROG, MOUSE }
+enum UnitClass { WARRIOR, ROGUE, MAGE, PRIEST }
+enum WeaponSlot { SHIELD, DAGGER, STAFF, AMULET }
+enum BattleCardTarget { NONE, UNIT, CELL }
 
 ## Lifecycle points an effect can hook into (DESIGN.md §5.3).
 enum EffectHook {

@@ -10,7 +10,8 @@ extends RefCounted
 # ---- Draft ----
 const DRAFT_HAND_SIZE: int = 10
 const DRAFT_WEIGHT_CAP: int = 12   ## fallback weight cap if no per-round value
-const DRAFT_CARD_MAX: int = 6      ## max cards taken THIS round (carried excluded)
+const DRAFT_CARD_MAX: int = 5      ## max visible battle hand cards per side
+const AUTO_HAND_MAX: int = 5
 
 # ---- Non-linear weight-cap schedule ----
 # Trends up with seeded dips so the player can't predict the next cap.
@@ -70,3 +71,13 @@ static func weight_cap_for_round(round_index: int, run_seed: int) -> int:
 	var base: int = CAP_BASE + CAP_GROWTH * round_index
 	var jitter: int = rng.randi_range(CAP_JITTER_LO, CAP_JITTER_HI)
 	return max(CAP_FLOOR, base + jitter)
+
+
+static func auto_weight_cap_for_round(round_index: int) -> int:
+	if round_index <= 0:
+		return 10
+	if round_index == 1:
+		return 12
+	if round_index == 2:
+		return 14
+	return 16

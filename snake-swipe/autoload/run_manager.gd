@@ -6,6 +6,12 @@ extends Node
 var run: RunState = null
 var last_result: Dictionary = {}   ## filled by report_combat_result()
 
+const AutoContentScript = preload("res://core/auto_content.gd")
+const AutoBattleStateScript = preload("res://data/auto_battle_state.gd")
+const AutoBattleUnitScript = preload("res://data/auto_battle_unit.gd")
+const BattleCardInstanceScript = preload("res://data/battle_card_instance.gd")
+const AutoBattleSimScript = preload("res://core/auto_battle_sim.gd")
+
 
 func begin_run(seed_value: int = 12345) -> void:
 	run = RunState.new()
@@ -18,13 +24,15 @@ func begin_run(seed_value: int = 12345) -> void:
 func ensure_run() -> void:
 	if run == null:
 		begin_run()
+	if run.player_squad.is_empty():
+		run.player_squad = AutoContentScript.default_player_squad()
 
 
 ## A fresh hand drawn from the real card pool for the current round, and sets
 ## this round's (non-linear) weight cap.
 func new_hand() -> Array:
 	ensure_run()
-	run.draft_weight_cap = Balance.weight_cap_for_round(run.round_index, run.rng_seed)
+	run.draft_weight_cap = Balance.auto_weight_cap_for_round(run.round_index)
 	var pool: Array = CardLibrary.pool()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = run.rng_seed + run.round_index
@@ -42,6 +50,111 @@ func commit_draft(player_cards: Array, enemy_cards: Array, skipped: Array) -> vo
 	run.enemy_inventory = enemy_cards.duplicate()
 	for c in skipped:
 		run.skipped_cards.append(c)
+
+
+func commit_auto_draft(player_cards: Array, enemy_cards: Array, _skipped: Array) -> void:
+	ensure_run()
+	for c in player_cards:
+		run.player_hand.append(c)
+	while run.player_hand.size() > Balance.AUTO_HAND_MAX:
+		run.player_hand.pop_front()
+	run.enemy_hand = enemy_cards.duplicate()
+	while run.enemy_hand.size() > Balance.AUTO_HAND_MAX:
+		run.enemy_hand.pop_front()
+	run.skipped_cards = []
+
+
+func finish_auto_battle(player_played_ids: Array, _enemy_played_ids: Array) -> void:
+	ensure_run()
+	var kept: Array = []
+	for c in run.player_hand:
+		if c.id not in player_played_ids:
+			kept.append(c)
+	run.player_hand = kept
+	run.enemy_hand = []
+
+
+func build_auto_battle_state():
+	ensure_run()
+	var state = AutoBattleStateScript.new()
+	state.rng = RandomNumberGenerator.new()
+	state.rng.seed = run.rng_seed + run.round_index * 101
+
+	var player_starts: Array[Vector2i] = [Vector2i(1, 5), Vector2i(2, 5), Vector2i(3, 5)]
+	for i in min(run.player_squad.size(), 3):
+		var unit = AutoBattleUnitScript.from_def(run.player_squad[i], Enums.Team.PLAYER, player_starts[i])
+		if run.equipped_weapons.has(i):
+			unit.weapon = run.equipped_weapons[i]
+		state.units.append(unit)
+
+	var enemy_defs: Array = AutoContentScript.enemy_squad(run.round_index)
+	var enemy_starts: Array[Vector2i] = [Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0)]
+	for i in min(enemy_defs.size(), 3):
+		state.units.append(AutoBattleUnitScript.from_def(enemy_defs[i], Enums.Team.ENEMY, enemy_starts[i]))
+
+	for c in run.player_hand:
+		state.player_hand.append(BattleCardInstanceScript.from_card(c, Enums.Team.PLAYER, true))
+	for c in run.enemy_hand:
+		state.enemy_hand.append(BattleCardInstanceScript.from_card(c, Enums.Team.ENEMY, false))
+	AutoBattleSimScript.apply_start_synergies(state)
+	return state
+
+
+func weapon_offers(count: int = 3) -> Array:
+	ensure_run()
+	var allowed_slots: Array = _squad_weapon_slots()
+	var offers: Array = []
+	for weapon in AutoContentScript.weapon_pool():
+		if weapon.slot in allowed_slots:
+			offers.append(weapon)
+		if offers.size() >= count:
+			break
+	return offers
+
+
+func assign_weapon(weapon) -> int:
+	ensure_run()
+	var matching_indexes: Array = []
+	var empty_indexes: Array = []
+	for i in run.player_squad.size():
+		var unit_def = run.player_squad[i]
+		if _slot_for_class(unit_def.unit_class) != weapon.slot:
+			continue
+		matching_indexes.append(i)
+		if not run.equipped_weapons.has(i):
+			empty_indexes.append(i)
+	if matching_indexes.is_empty():
+		return -1
+
+	var target_index: int
+	if not empty_indexes.is_empty():
+		target_index = empty_indexes[0]
+	else:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(run.rng_seed) + int(run.round_index) * 7919 + hash(String(weapon.id))
+		target_index = matching_indexes[rng.randi() % matching_indexes.size()]
+	run.equipped_weapons[target_index] = weapon
+	return target_index
+
+
+func _squad_weapon_slots() -> Array:
+	var slots: Array = []
+	for unit_def in run.player_squad:
+		var slot: int = _slot_for_class(unit_def.unit_class)
+		if slot not in slots:
+			slots.append(slot)
+	return slots
+
+
+func _slot_for_class(unit_class: int) -> int:
+	match unit_class:
+		Enums.UnitClass.WARRIOR:
+			return Enums.WeaponSlot.SHIELD
+		Enums.UnitClass.ROGUE:
+			return Enums.WeaponSlot.DAGGER
+		Enums.UnitClass.MAGE:
+			return Enums.WeaponSlot.STAFF
+	return Enums.WeaponSlot.AMULET
 
 
 ## Build the combat snapshot from the current run (DESIGN.md §5.1).
